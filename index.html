@@ -254,8 +254,8 @@
 
     if (imgFile) {
       const avifBlob = await SocialCompressor.compressImage(imgFile);
-      const path = `${currentUser.id}/${Date.now()}.avif`;
-      const { error } = await db.storage.from('media').upload(path, avifBlob);
+      const path = `${currentUser.id}/${Date.now()}.webp`;
+      const { error } = await db.storage.from('media').upload(path, avifBlob, { contentType: 'image/webp' });
       if (!error) {
         mediaUrl = db.storage.from('media').getPublicUrl(path).data.publicUrl;
         mediaType = 'image';
