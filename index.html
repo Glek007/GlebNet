@@ -351,10 +351,20 @@
     }
   }
 
-  function renderPosts(posts) {
+  async function renderPosts(posts) {
     const area = document.getElementById('contentArea');
     if (!posts.length) return area.innerHTML = '<div class="card">Пока пусто. Напиши первый пост!</div>';
 
+    const postIds = posts.map(p => p.id);
+    const { data: myReacts } = await db
+      .from('reactions')
+      .select('target_id, vote')
+      .eq('user_id', currentUser.id)
+      .eq('target_type', 'post')
+      .in('target_id', postIds);
+
+    const voteMap = {};
+    (myReacts || []).forEach(r => voteMap[r.target_id] = r.vote);
     area.innerHTML = posts.map(p => {
       let mediaHtml = '';
       if (p.media_type === 'image' && p.media_url) mediaHtml = `<img class="post-img" src="${p.media_url}">`;
@@ -377,8 +387,8 @@
           ${mediaHtml}
           ${pollHtml}
           <div class="actions">
-            <button onclick="react('post', ${p.id}, 1, '${p.author_id}')">👍 Лайк</button>
-            <button class="sec" onclick="react('post', ${p.id}, -1, '${p.author_id}')">👎 Дизлайк</button>
+            <button class="${voteMap[p.id] === 1 ? '' : 'sec'}" onclick="react('post', ${p.id}, 1, '${p.author_id}')">👍 Лайк</button>
+            <button class="${voteMap[p.id] === -1 ? '' : 'sec'}" onclick="react('post', ${p.id}, -1, '${p.author_id}')">👎 Дизлайк</button>
             <button class="sec" onclick="toggleBookmark(${p.id})">⭐ В избранное</button>
             <button class="sec" onclick="loadComments(${p.id})">💬 Комментарии</button>
             ${p.author_id === currentUser.id ? `<button class="danger" onclick="deletePost(${p.id}, ${p.byte_size})">🗑</button>` : ''}
