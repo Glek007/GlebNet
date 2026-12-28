@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GlebNet — Социальная сеть</title>
+  <script src="https://jsdelivr.net"></script>
+  <script src="./compressor.js"></script>
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #3b82f6; --danger: #ef4444; --ok: #10b981; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header { background: var(--card); padding: 12px 20px; border-bottom: 1px solid #334155; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 10; }
+    .logo { font-weight: 800; font-size: 1.3rem; color: var(--accent); cursor: pointer; }
+    .quota-bar { font-size: 0.85rem; background: #0f172a; padding: 6px 12px; border-radius: 8px; border: 1px solid #334155; }
+    .container { max-width: 720px; margin: 20px auto; padding: 0 15px; }
+    .card { background: var(--card); border-radius: 12px; padding: 16px; margin-bottom: 16px; border: 1px solid #334155; }
+    input, textarea, select { width: 100%; background: #0f172a; border: 1px solid #334155; color: var(--text); padding: 10px; border-radius: 8px; margin-bottom: 10px; }
+    button { background: var(--accent); color: white; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    button.sec { background: #334155; }
+    button.danger { background: var(--danger); }
+    button.active-vote { outline: 2px solid var(--ok); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .post-meta { font-size: 0.85rem; color: var(--muted); display: flex; justify-content: space-between; margin-bottom: 8px; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+    .comment { margin-left: 16px; padding-left: 12px; border-left: 2px solid #334155; margin-top: 8px; font-size: 0.92rem; }
+    .poll-opt { background: #0f172a; padding: 8px 12px; border-radius: 8px; margin: 6px 0; cursor: pointer; border: 1px solid #334155; display: flex; justify-content: space-between; }
+    img.post-img { max-width: 100%; border-radius: 8px; margin-top: 8px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="logo" onclick="switchTab('feed')">GlebNet</div>
+  <div id="quotaBox" class="quota-bar hidden">Загрузка квот...</div>
+  <div id="userControls"></div>
+</header>
+
+<div class="container">
+  <!-- Блок входа / регистрации -->
+  <div id="authSection" class="card">
+    <h3>Вход или регистрация в GlebNet</h3>
+    <input type="text" id="regUsername" placeholder="Никнейм (только для регистрации)">
+    <input type="email" id="authEmail" placeholder="Email">
+    <input type="password" id="authPass" placeholder="Пароль (минимум 6 символов)">
+    <div style="display:flex; gap:10px;">
+      <button onclick="login()">Войти</button>
+      <button class="sec" onclick="register()">Создать аккаунт</button>
+    </div>
+  </div>
+
+  <!-- Основной интерфейс -->
+  <div id="mainApp" class="hidden">
+    <div class="tabs">
+      <button onclick="switchTab('feed', 'new')">Свежее</button>
+      <button onclick="switchTab('feed', 'top')">Лучшее</button>
+      <button onclick="switchTab('bookmarks')">Избранное</button>
+      <button onclick="switchTab('drafts')">Черновики</button>
+      <button onclick="switchTab('messages')">Личные сообщения</button>
+      <button onclick="switchTab('notifications')">Уведомления <span id="notifBadge"></span></button>
+    </div>
+
+    <!-- Создание поста -->
+    <div id="composerBox" class="card">
+      <textarea id="postText" rows="3" placeholder="Что нового? (текст сожмётся через BWT+MTF+RLE)"></textarea>
+      <div id="pollBuilder" class="hidden">
+        <input type="text" id="pollQuestion" placeholder="Вопрос голосования">
+        <input type="text" id="pollOptions" placeholder="Варианты через запятую (например: Да, Нет, Не знаю)">
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <input type="file" id="postImage" accept="image/*" style="width:auto; margin:0;">
+        <button class="sec" id="voiceBtn" onclick="toggleVoice()">🎙 Голос</button>
+        <button class="sec" onclick="document.getElementById('pollBuilder').classList.toggle('hidden')">📊 Опрос</button>
+        <button class="sec" onclick="saveDraft()">💾 В черновик</button>
+        <button onclick="publishPost()">Опубликовать</button>
+      </div>
+      <div id="mediaStatus" style="font-size:0.85rem; color:var(--ok); margin-top:6px;"></div>
+    </div>
+
+    <div id="contentArea"></div>
+  </div>
+</div>
+
+<script>
+  // ==========================================
+  // 1. НАСТРОЙКИ ПОДКЛЮЧЕНИЯ SUPABASE
+  // ==========================================
+  const SUPABASE_URL = 'https://supabase.co';
+  const SUPABASE_KEY = 'ВСТАВЬ_СЮДА_ТВОЙ_PUBLISHABLE_KEY'; // <-- Вставь сюда верхний ключ sb_publishable_...
+  const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+  // ==========================================
+  // 2. АВТООБНОВЛЕНИЕ СТРАНИЦЫ ПРИ КОММИТАХ НА GITHUB
+  // ==========================================
+  let currentSha = localStorage.getItem('glebnet_sha') || '';
+  async function checkUpdates() {
+    try {
+      const res = await fetch('https://github.com', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.sha && currentSha && data.sha !== currentSha) {
+        localStorage.setItem('glebnet_sha', data.sha);
+        location.reload(true);
+      } else if (data.sha) {
+        localStorage.setItem('glebnet_sha', data.sha);
+        currentSha = data.sha;
+      }
+    } catch (e) {}
+  }
+  checkUpdates();
+  setInterval(checkUpdates, 15000);
+
+  // ==========================================
+  // 3. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ СЖАТИЯ И КВОТ
+  // ==========================================
+  function packText(str) {
+    const res = SocialCompressor.compressText(str);
+    let bin = '';
+    res.bytes.forEach(b => bin += String.fromCharCode(b));
+    return { b64: btoa(bin), size: res.compressedSize };
+  }
+
+  function unpackText(b64) {
+    try {
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return SocialCompressor.decompressText(arr);
+    } catch (e) { return b64; }
+  }
+
+  let currentUser = null;
+  let currentProfile = null;
+  let recordedAudioBlob = null;
+  let mediaRecorder = null;
+
+  const TOTAL_DB_LIMIT = 500 * 1024 * 1024; // 500 МБ бесплатного пула Supabase
+  const DAILY_REQ_LIMIT = 50000;
+
+  async function refreshQuota(addReq = 1, addBytes = 0) {
+    if (!currentUser) return;
+    const { count: userCount } = await db.from('profiles').select('*', { count: 'exact', head: true });
+    const n = Math.max(1, userCount || 1);
+    const fairShare = (100 / n).toFixed(2);
+
+    const { data: prof } = await db.from('profiles').select('*').eq('id', currentUser.id).single();
+    if (!prof) return;
+
+    const newReq = prof.used_requests + addReq;
+    const newBytes = Math.max(0, prof.used_bytes + addBytes);
+
+    await db.from('profiles').update({
+      share_percent: fairShare,
+      used_requests: newReq,
+      used_bytes: newBytes
+    }).eq('id', currentUser.id);
+
+    currentProfile = { ...prof, share_percent: fairShare, used_requests: newReq, used_bytes: newBytes };
+    const maxBytes = Math.floor(TOTAL_DB_LIMIT * (fairShare / 100));
+    const maxReq = Math.floor(DAILY_REQ_LIMIT * (fairShare / 100));
+
+    document.getElementById('quotaBox').innerHTML =
+      `Доля: <b>${fairShare}%</b> | Память: <b>${(newBytes/1024).toFixed(1)} КБ</b> / ${(maxBytes/1024/1024).toFixed(1)} МБ | Запросы: <b>${newReq}</b> / ${maxReq} | Карма: <b>${prof.total_karma}</b>`;
+  }
+
+  // ==========================================
+  // 4. АВТОРИЗАЦИЯ И ПРОФИЛЬ
+  // ==========================================
+  async function register() {
+    const email = document.getElementById('authEmail').value.trim();
+    const password = document.getElementById('authPass').value;
+    const username = document.getElementById('regUsername').value.trim();
+    if (!username || !email || !password) return alert('Заполни никнейм, email и пароль!');
+
+    const { data, error } = await db.auth.signUp({ email, password });
+    if (error) return alert('Ошибка: ' + error.message);
+
+    if (data.user) {
+      await db.from('profiles').insert({ id: data.user.id, username });
+      alert('Аккаунт создан! Если не вошло автоматически — нажми "Войти".');
+      initSession();
+    }
+  }
+
+  async function login() {
+    const email = document.getElementById('authEmail').value.trim();
+    const password = document.getElementById('authPass').value;
+    const { error } = await db.auth.signInWithPassword({ email, password });
+    if (error) return alert('Ошибка входа: ' + error.message);
+    initSession();
+  }
+
+  async function logout() {
+    await db.auth.signOut();
+    location.reload();
+  }
+
+  async function initSession() {
+    const { data: { session } } = await db.auth.getSession();
+    if (!session) return;
+    currentUser = session.user;
+    document.getElementById('authSection').classList.add('hidden');
+    document.getElementById('mainApp').classList.remove('hidden');
+    document.getElementById('quotaBox').classList.remove('hidden');
+    await refreshQuota(1, 0);
+    document.getElementById('userControls').innerHTML =
+      `<span>@${currentProfile?.username || 'user'}</span> <button class="sec" onclick="logout()">Выйти</button>`;
+    switchTab('feed', 'new');
+  }
+
+  // ==========================================
+  // 5. ПУБЛИКАЦИЯ ПОСТОВ, МЕДИА И ОПРОСОВ
+  // ==========================================
+  async function toggleVoice() {
+    const btn = document.getElementById('voiceBtn');
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+      mediaRecorder = await SocialCompressor.createVoiceRecorder(blob => {
+        recordedAudioBlob = blob;
+        document.getElementById('mediaStatus').textContent = `Голосовое готово (${(blob.size/1024).toFixed(1)} КБ)`;
+      });
+      mediaRecorder.start();
+      btn.textContent = '⏹ Стоп';
+    } else {
+      mediaRecorder.stop();
+      btn.textContent = '🎙 Голос';
+    }
+  }
+
+  async function publishPost() {
+    const rawText = document.getElementById('postText').value.trim();
+    const imgFile = document.getElementById('postImage').files[0];
+    if (!rawText && !imgFile && !recordedAudioBlob) return alert('Напиши текст или прикрепи медиа!');
+
+    const packed = packText(rawText || ' ');
+    let mediaUrl = null, mediaType = 'none', mediaBytes = 0;
+
+    if (imgFile) {
+      const avifBlob = await SocialCompressor.compressImage(imgFile);
+      const path = `${currentUser.id}/${Date.now()}.avif`;
+      const { error } = await db.storage.from('media').upload(path, avifBlob);
+      if (!error) {
+        mediaUrl = db.storage.from('media').getPublicUrl(path).data.publicUrl;
+        mediaType = 'image';
+        mediaBytes = avifBlob.size;
+      }
+    } else if (recordedAudioBlob) {
+      const path = `${currentUser.id}/${Date.now()}.webm`;
+      const { error } = await db.storage.from('media').upload(path, recordedAudioBlob);
+      if (!error) {
+        mediaUrl = db.storage.from('media').getPublicUrl(path).data.publicUrl;
+        mediaType = 'audio';
+        mediaBytes = recordedAudioBlob.size;
+      }
+    }
+
+    let pollJson = null;
+    const pq = document.getElementById('pollQuestion').value.trim();
+    const po = document.getElementById('pollOptions').value.split(',').map(s => s.trim()).filter(Boolean);
+    if (pq && po.length >= 2) {
+      pollJson = { q: pq, options: po, votes: new Array(po.length).fill(0) };
+    }
+
+    const totalSize = packed.size + mediaBytes + (pollJson ? JSON.stringify(pollJson).length : 0);
+
+    // Проверка нехватки места в общем пуле -> вытеснение «Место под новичка»
+    const { data: allProfs } = await db.from('profiles').select('used_bytes');
+    const totalUsed = (allProfs || []).reduce((acc, p) => acc + (p.used_bytes || 0), 0);
+    if (totalUsed + totalSize > TOTAL_DB_LIMIT) {
+      await db.rpc('free_space_best_fit', { needed_bytes: totalSize });
+    }
+
+    await db.from('posts').insert({
+      author_id: currentUser.id,
+      content_compressed: packed.b64,
+      media_url: mediaUrl,
+      media_type: mediaType,
+      poll_json: pollJson,
+      byte_size: totalSize
+    });
+
+    await refreshQuota(2, totalSize);
+    document.getElementById('postText').value = '';
+    document.getElementById('postImage').value = '';
+    recordedAudioBlob = null;
+    document.getElementById('mediaStatus').textContent = '';
+    switchTab('feed', 'new');
+  }
+
+  // ==========================================
+  // 6. ЛЕНТА, РЕАКЦИИ (ЛАЙК ИЛИ ДИЗЛАЙК), КОММЕНТАРИИ
+  // ==========================================
+  async function switchTab(tab, mode = 'new') {
+    const area = document.getElementById('contentArea');
+    area.innerHTML = '<div class="card">Загрузка...</div>';
+
+    if (tab === 'feed') {
+      let query = db.from('posts').select('*, profiles(username)');
+      query = mode === 'top' ? query.order('karma', { ascending: false }) : query.order('created_at', { ascending: false });
+      const { data: posts } = await query.limit(30);
+      await refreshQuota(1, 0);
+      renderPosts(posts || []);
+    } else if (tab === 'bookmarks') {
+      const { data: bms } = await db.from('bookmarks').select('post_id, posts(*, profiles(username))').eq('user_id', currentUser.id);
+      renderPosts((bms || []).map(b => b.posts).filter(Boolean));
+    } else if (tab === 'drafts') {
+      const { data: drafts } = await db.from('drafts').select('*').eq('user_id', currentUser.id).order('updated_at', { ascending: false });
+      area.innerHTML = (drafts || []).map(d => `
+        <div class="card">
+          <div>${unpackText(d.content_compressed)}</div>
+          <div class="actions">
+            <button onclick="useDraft(${d.id}, '${d.content_compressed}', ${d.byte_size})">В редактор</button>
+            <button class="danger" onclick="deleteDraft(${d.id}, ${d.byte_size})">Удалить</button>
+          </div>
+        </div>
+      `).join('') || '<div class="card">Черновиков пока нет</div>';
+    } else if (tab === 'messages') {
+      const { data: msgs } = await db.from('messages').select('*, sender:profiles!messages_sender_id_fkey(username)').or(`sender_id.eq.${currentUser.id},receiver_id.eq.${currentUser.id}`).order('created_at', { ascending: false }).limit(30);
+      area.innerHTML = `
+        <div class="card">
+          <h4>Новое личное сообщение</h4>
+          <input id="dmUser" placeholder="Никнейм получателя">
+          <input id="dmText" placeholder="Текст сообщения">
+          <button onclick="sendDM()">Отправить ЛС</button>
+        </div>
+        ${(msgs || []).map(m => `<div class="card"><b>@${m.sender?.username}:</b> ${unpackText(m.content_compressed)}</div>`).join('')}
+      `;
+    } else if (tab === 'notifications') {
+      const { data: notifs } = await db.from('notifications').select('*, actor:profiles!notifications_actor_id_fkey(username)').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(30);
+      area.innerHTML = (notifs || []).map(n => `<div class="card">@${n.actor?.username}: действие <b>${n.type}</b></div>`).join('') || '<div class="card">Уведомлений нет</div>';
+    }
+  }
+
+  function renderPosts(posts) {
+    const area = document.getElementById('contentArea');
+    if (!posts.length) return area.innerHTML = '<div class="card">Пока пусто. Напиши первый пост!</div>';
+
+    area.innerHTML = posts.map(p => {
+      let mediaHtml = '';
+      if (p.media_type === 'image' && p.media_url) mediaHtml = `<img class="post-img" src="${p.media_url}">`;
+      if (p.media_type === 'audio' && p.media_url) mediaHtml = `<audio controls src="${p.media_url}" style="width:100%; margin-top:8px;"></audio>`;
+
+      let pollHtml = '';
+      if (p.poll_json) {
+        pollHtml = `<div><b>📊 ${p.poll_json.q}</b>` + p.poll_json.options.map((opt, idx) =>
+          `<div class="poll-opt" onclick="votePoll(${p.id}, ${idx})"><span>${opt}</span><b>${p.poll_json.votes[idx] || 0}</b></div>`
+        ).join('') + `</div>`;
+      }
+
+      return `
+        <div class="card" id="post-${p.id}">
+          <div class="post-meta">
+            <span><b>@${p.profiles?.username || 'Автор'}</b> <button class="sec" style="padding:2px 6px; font-size:0.75rem;" onclick="followUser('${p.author_id}')">Подписаться</button></span>
+            <span>Карма: <b>${p.karma}</b> | ${p.byte_size} Б</span>
+          </div>
+          <div>${unpackText(p.content_compressed)}</div>
+          ${mediaHtml}
+          ${pollHtml}
+          <div class="actions">
+            <button onclick="react('post', ${p.id}, 1, '${p.author_id}')">👍 Лайк</button>
+            <button class="sec" onclick="react('post', ${p.id}, -1, '${p.author_id}')">👎 Дизлайк</button>
+            <button class="sec" onclick="toggleBookmark(${p.id})">⭐ В избранное</button>
+            <button class="sec" onclick="loadComments(${p.id})">💬 Комментарии</button>
+            ${p.author_id === currentUser.id ? `<button class="danger" onclick="deletePost(${p.id}, ${p.byte_size})">🗑</button>` : ''}
+          </div>
+          <div id="comments-${p.id}" class="hidden" style="margin-top:12px;"></div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function react(type, targetId, vote, authorId) {
+    const { data: existing } = await db.from('reactions').select('*').eq('user_id', currentUser.id).eq('target_type', type).eq('target_id', targetId).maybeSingle();
+    let delta = vote;
+    if (existing) {
+      if (existing.vote === vote) return alert('Ты уже поставил эту оценку!');
+      delta = vote - existing.vote; // Переключение с лайка на дизлайк или наоборот
+      await db.from('reactions').update({ vote }).eq('user_id', currentUser.id).eq('target_type', type).eq('target_id', targetId);
+    } else {
+      await db.from('reactions').insert({ user_id: currentUser.id, target_type: type, target_id: targetId, vote });
+      await refreshQuota(1, 16);
+      if (authorId !== currentUser.id) {
+        await db.from('notifications').insert({ user_id: authorId, actor_id: currentUser.id, type: vote > 0 ? 'like' : 'dislike', target_id: targetId });
+      }
+    }
+
+    const table = type === 'post' ? 'posts' : 'comments';
+    const { data: item } = await db.from(table).select('karma').eq('id', targetId).single();
+    await db.from(table).update({ karma: (item?.karma || 0) + delta }).eq('id', targetId);
+    switchTab('feed', 'new');
+  }
+
+  async function loadComments(postId) {
+    const box = document.getElementById(`comments-${postId}`);
+    box.classList.toggle('hidden');
+    if (box.classList.contains('hidden')) return;
+
+    const { data: comms } = await db.from('comments').select('*, profiles(username)').eq('post_id', postId).order('created_at', { ascending: true });
+    box.innerHTML = `
+      <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <input id="commInput-${postId}" placeholder="Написать комментарий..." style="margin:0;">
+        <button onclick="addComment(${postId}, null)">Отправить</button>
+      </div>
+      ${(comms || []).map(c => `
+        <div class="comment" style="margin-left:${c.parent_id ? '32px' : '12px'}">
+          <b>@${c.profiles?.username}</b> ${c.parent_id ? '(ответ)' : ''}: ${unpackText(c.content_compressed)}
+          <div style="font-size:0.8rem; margin-top:4px;">
+            Карма: ${c.karma} |
+            <a href="#" onclick="react('comment', ${c.id}, 1, '${c.author_id}'); return false;">👍</a>
+            <a href="#" onclick="react('comment', ${c.id}, -1, '${c.author_id}'); return false;">👎</a>
+            <a href="#" onclick="replyPrompt(${postId}, ${c.id}); return false;">Ответить</a>
+          </div>
+        </div>
+      `).join('')}
+    `;
+  }
+
+  async function addComment(postId, parentId, customText = null) {
+    const text = customText || document.getElementById(`commInput-${postId}`).value.trim();
+    if (!text) return;
+    const packed = packText(text);
+    await db.from('comments').insert({ post_id: postId, author_id: currentUser.id, parent_id: parentId, content_compressed: packed.b64, byte_size: packed.size });
+    await refreshQuota(1, packed.size);
+    loadComments(postId);
+  }
+
+  function replyPrompt(postId, parentId) {
+    const ans = prompt('Введите ответ на комментарий:');
+    if (ans) addComment(postId, parentId, ans);
+  }
+
+  async function votePoll(postId, idx) {
+    const { error } = await db.from('poll_votes').insert({ user_id: currentUser.id, post_id: postId, option_index: idx });
+    if (error) return alert('Вы уже голосовали в этом опросе!');
+    const { data: post } = await db.from('posts').select('poll_json').eq('id', postId).single();
+    const pj = post.poll_json;
+    pj.votes[idx] = (pj.votes[idx] || 0) + 1;
+    await db.from('posts').update({ poll_json: pj }).eq('id', postId);
+    await refreshQuota(1, 16);
+    switchTab('feed', 'new');
+  }
+
+  async function saveDraft() {
+    const text = document.getElementById('postText').value.trim();
+    if (!text) return;
+    const packed = packText(text);
+    await db.from('drafts').insert({ user_id: currentUser.id, content_compressed: packed.b64, byte_size: packed.size });
+    await refreshQuota(1, packed.size);
+    document.getElementById('postText').value = '';
+    alert('Сохранено в облачный черновик!');
+  }
+
+  async function useDraft(id, b64, size) {
+    document.getElementById('postText').value = unpackText(b64);
+    await deleteDraft(id, size);
+    switchTab('feed', 'new');
+  }
+
+  async function deleteDraft(id, size) {
+    await db.from('drafts').delete().eq('id', id);
+    await refreshQuota(1, -size);
+    switchTab('drafts');
+  }
+
+  async function toggleBookmark(postId) {
+    const { error } = await db.from('bookmarks').insert({ user_id: currentUser.id, post_id: postId });
+    if (error) {
+      await db.from('bookmarks').delete().eq('user_id', currentUser.id).eq('post_id', postId);
+      await refreshQuota(1, -16);
+      alert('Убрано из избранного');
+    } else {
+      await refreshQuota(1, 16);
+      alert('Добавлено в избранное');
+    }
+  }
+
+  async function followUser(authorId) {
+    if (authorId === currentUser.id) return alert('Нельзя подписаться на себя');
+    const { error } = await db.from('follows').insert({ follower_id: currentUser.id, author_id: authorId });
+    if (!error) {
+      await refreshQuota(1, 16);
+      await db.from('notifications').insert({ user_id: authorId, actor_id: currentUser.id, type: 'follow' });
+      alert('Вы подписались!');
+    }
+  }
+
+  async function sendDM() {
+    const uname = document.getElementById('dmUser').value.trim();
+    const text = document.getElementById('dmText').value.trim();
+    const { data: target } = await db.from('profiles').select('id').eq('username', uname).maybeSingle();
+    if (!target) return alert('Пользователь не найден');
+    const packed = packText(text);
+    await db.from('messages').insert({ sender_id: currentUser.id, receiver_id: target.id, content_compressed: packed.b64, byte_size: packed.size });
+    await refreshQuota(1, packed.size);
+    switchTab('messages');
+  }
+
+  async function deletePost(postId, size) {
+    await db.from('posts').delete().eq('id', postId);
+    await refreshQuota(1, -size);
+    switchTab('feed', 'new');
+  }
+
+  initSession();
+</script>
+</body>
+</html>
