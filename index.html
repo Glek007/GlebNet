@@ -300,7 +300,7 @@
     area.innerHTML = '<div class="card">Загрузка...</div>';
 
     if (tab === 'feed') {
-      let query = db.from('posts').select('*, profiles(username)');
+  let query = db.from('posts').select('*');
       query = mode === 'top' ? query.order('karma', { ascending: false }) : query.order('created_at', { ascending: false });
       const { data: posts } = await query.limit(30);
       await refreshQuota(1, 0);
@@ -355,7 +355,7 @@
       return `
         <div class="card" id="post-${p.id}">
           <div class="post-meta">
-            <span><b>@${p.profiles?.username || 'Автор'}</b> <button class="sec" style="padding:2px 6px; font-size:0.75rem;" onclick="followUser('${p.author_id}')">Подписаться</button></span>
+            <span><b>@${p.author_id === currentUser.id ? (currentProfile?.username || 'Я') : 'Автор'}</b> <button class="sec" style="padding:2px 6px; font-size:0.75rem;" onclick="followUser('${p.author_id}')">Подписаться</button></span>
             <span>Карма: <b>${p.karma}</b> | ${p.byte_size} Б</span>
           </div>
           <div>${unpackText(p.content_compressed)}</div>
