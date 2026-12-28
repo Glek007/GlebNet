@@ -363,8 +363,15 @@
       .eq('target_type', 'post')
       .in('target_id', postIds);
 
+    const { data: myBms } = await db
+      .from('bookmarks')
+      .select('post_id')
+      .eq('user_id', currentUser.id)
+      .in('post_id', postIds);
+
     const voteMap = {};
     (myReacts || []).forEach(r => voteMap[r.target_id] = r.vote);
+    const bmSet = new Set((myBms || []).map(b => b.post_id));
     area.innerHTML = posts.map(p => {
       let mediaHtml = '';
       if (p.media_type === 'image' && p.media_url) mediaHtml = `<img class="post-img" src="${p.media_url}">`;
@@ -389,7 +396,7 @@
           <div class="actions">
             <button class="${voteMap[p.id] === 1 ? '' : 'sec'}" onclick="react('post', ${p.id}, 1, '${p.author_id}')">👍 Лайк</button>
             <button class="${voteMap[p.id] === -1 ? '' : 'sec'}" onclick="react('post', ${p.id}, -1, '${p.author_id}')">👎 Дизлайк</button>
-            <button class="sec" onclick="toggleBookmark(${p.id})">⭐ В избранное</button>
+            <button class="${bmSet.has(p.id) ? '' : 'sec'}" onclick="toggleBookmark(${p.id})">${bmSet.has(p.id) ? '⭐ В избранном' : '⭐ В избранное'}</button>
             <button class="sec" onclick="loadComments(${p.id})">💬 Комментарии</button>
             ${p.author_id === currentUser.id ? `<button class="danger" onclick="deletePost(${p.id}, ${p.byte_size})">🗑</button>` : ''}
           </div>
@@ -403,9 +410,15 @@
     const { data: existing } = await db.from('reactions').select('*').eq('user_id', currentUser.id).eq('target_type', type).eq('target_id', targetId).maybeSingle();
     let delta = vote;
     if (existing) {
-      if (existing.vote === vote) return alert('Ты уже поставил эту оценку!');
-      delta = vote - existing.vote; // Переключение с лайка на дизлайк или наоборот
-      await db.from('reactions').update({ vote }).eq('user_id', currentUser.id).eq('target_type', type).eq('target_id', targetId);
+      if (existing.vote === vote) {
+        delta = -vote;
+        await db.from('reactions').delete().eq('user_id', currentUser.id).eq('target_type', type).eq('target_id', targetId);
+        await refreshQuota(1, -16);
+      } else {
+        delta = vote - existing.vote;
+        await db.from('reactions').update({ vote }).eq('user_id', currentUser.id).eq('target_type', type).eq('target_id', targetId);
+        await refreshQuota(1, 0);
+      }
     } else {
       await db.from('reactions').insert({ user_id: currentUser.id, target_type: type, target_id: targetId, vote });
       await refreshQuota(1, 16);
@@ -493,15 +506,15 @@
   }
 
   async function toggleBookmark(postId) {
-    const { error } = await db.from('bookmarks').insert({ user_id: currentUser.id, post_id: postId });
-    if (error) {
+    const { data: existing } = await db.from('bookmarks').select('post_id').eq('user_id', currentUser.id).eq('post_id', postId).maybeSingle();
+    if (existing) {
       await db.from('bookmarks').delete().eq('user_id', currentUser.id).eq('post_id', postId);
       await refreshQuota(1, -16);
-      alert('Убрано из избранного');
     } else {
+      await db.from('bookmarks').insert({ user_id: currentUser.id, post_id: postId });
       await refreshQuota(1, 16);
-      alert('Добавлено в избранное');
     }
+    switchTab('feed', 'new');
   }
 
   async function followUser(authorId) {
