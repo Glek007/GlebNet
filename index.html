@@ -318,8 +318,11 @@
       await refreshQuota(1, 0);
       renderPosts(posts || []);
     } else if (tab === 'bookmarks') {
-      const { data: bms } = await db.from('bookmarks').select('post_id, posts(*, profiles(username))').eq('user_id', currentUser.id);
-      renderPosts((bms || []).map(b => b.posts).filter(Boolean));
+      const { data: bms } = await db.from('bookmarks').select('post_id').eq('user_id', currentUser.id);
+      const ids = (bms || []).map(b => b.post_id);
+      if (!ids.length) return area.innerHTML = '<div class="card">В избранном пока пусто</div>';
+      const { data: favPosts } = await db.from('posts').select('*').in('id', ids).order('created_at', { ascending: false });
+      renderPosts(favPosts || []);
     } else if (tab === 'drafts') {
       const { data: drafts } = await db.from('drafts').select('*').eq('user_id', currentUser.id).order('updated_at', { ascending: false });
       area.innerHTML = (drafts || []).map(d => `
