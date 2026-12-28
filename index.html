@@ -178,11 +178,24 @@
     const username = document.getElementById('regUsername').value.trim();
     if (!username || !email || !password) return alert('Заполни никнейм, email и пароль!');
 
+    // 1. Проверяем, не занят ли этот никнейм (без учёта регистра)
+    const { data: existingUser } = await db
+      .from('profiles')
+      .select('id')
+      .ilike('username', username)
+      .maybeSingle();
+
+    if (existingUser) {
+      return alert('Этот никнейм уже занят! Придумай другой.');
+    }
+
+    // 2. Регистрируем аккаунт и создаём профиль
     const { data, error } = await db.auth.signUp({ email, password });
     if (error) return alert('Ошибка: ' + error.message);
 
     if (data.user) {
-      await db.from('profiles').insert({ id: data.user.id, username });
+      const { error: profErr } = await db.from('profiles').insert({ id: data.user.id, username });
+      if (profErr) return alert('Этот никнейм уже занят!');
       alert('Аккаунт создан! Если не вошло автоматически — нажми "Войти".');
       initSession();
     }
