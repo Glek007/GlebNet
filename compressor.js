@@ -186,11 +186,7 @@ const SocialCompressor = {
     const ctx = canvas.getContext('2d');
     ctx.drawImage(bitmap, 0, 0, width, height);
 
-    // Пробуем AVIF, если браузер не поддерживает — берём WebP
-    let blob = await new Promise(res => canvas.toBlob(res, 'image/avif', quality));
-    if (!blob || blob.type !== 'image/avif') {
-      blob = await new Promise(res => canvas.toBlob(res, 'image/webp', quality));
-    }
+    const blob = await new Promise(res => canvas.toBlob(res, 'image/webp', quality));
     return blob;
   },
 
