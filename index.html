@@ -68,7 +68,7 @@
   <!-- Блок входа / регистрации -->
   <div id="authSection" class="card">
     <h3>Вход или регистрация в GlebNet</h3>
-    <input type="text" id="regUsername" placeholder="Никнейм (только для регистрации)">
+    <input type="text" id="regUsername" minlength="3" maxlength="16" placeholder="Никнейм (3–16 символов, уникальный)">
     <input type="email" id="authEmail" placeholder="Email">
     <input type="password" id="authPass" placeholder="Пароль (минимум 6 символов)">
     <div style="display:flex; gap:10px;">
@@ -90,14 +90,15 @@
 
     <!-- Создание поста -->
     <div id="composerBox" class="card">
-      <textarea id="postText" rows="3" placeholder="Что нового?"></textarea>
+      <textarea id="postText" rows="3" maxlength="800" oninput="document.getElementById('charCount').textContent = this.value.length + ' / 800'" placeholder="Что нового? (до 800 символов)"></textarea>
+      <div id="charCount" style="text-align:right; font-size:0.75rem; color:var(--muted); margin:-4px 0 8px;">0 / 800</div>
       <div id="pollBuilder" class="hidden">
-        <input type="text" id="pollQuestion" placeholder="Вопрос голосования">
-        <input type="text" id="pollOptions" placeholder="Варианты через запятую (например: Да, Нет, Не знаю)">
+        <input type="text" id="pollQuestion" maxlength="100" placeholder="Вопрос голосования (до 100 символов)">
+        <input type="text" id="pollOptions" maxlength="250" placeholder="Варианты через запятую (до 4 вариантов по 50 символов)">
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
         <input type="file" id="postImage" accept="image/*" style="width:auto; margin:0;">
-        <button class="sec" id="voiceBtn" onclick="toggleVoice()">🎙 Голос</button>
+        <button class="sec" id="voiceBtn" onclick="toggleVoice()">🎙 Голос (до 25с)</button>
         <button class="sec" onclick="document.getElementById('pollBuilder').classList.toggle('hidden')">📊 Опрос</button>
         <button class="sec" onclick="saveDraft()">💾 В черновик</button>
         <button onclick="publishPost()">Опубликовать</button>
@@ -186,10 +187,8 @@
 
     currentProfile = { ...prof, share_percent: fairShare, used_requests: newReq, used_bytes: newBytes };
     const maxBytes = Math.floor(TOTAL_DB_LIMIT * (fairShare / 100));
-    const maxReq = Math.floor(DAILY_REQ_LIMIT * (fairShare / 100));
-
     document.getElementById('quotaBox').innerHTML =
-      `Доля: <b>${fairShare}%</b> | Память: <b>${(newBytes/1024).toFixed(1)} КБ</b> / ${(maxBytes/1024/1024).toFixed(1)} МБ | Запросы: <b>${newReq}</b> / ${maxReq} | Карма: <b>${prof.total_karma}</b>`;
+      `Доля: <b>${fairShare}%</b> (${n}/50000 MAU) | Память: <b>${(newBytes/1024).toFixed(1)} КБ</b> / ${(maxBytes/1024/1024).toFixed(1)} МБ | Действий: <b>${newReq}</b> | Карма: <b>${prof.total_karma}</b>`;
   }
 
   // ==========================================
@@ -200,6 +199,7 @@
     const password = document.getElementById('authPass').value;
     const username = document.getElementById('regUsername').value.trim();
     if (!username || !email || !password) return alert('Заполни никнейм, email и пароль!');
+    if (username.length < 3 || username.length > 16) return alert('Никнейм должен быть от 3 до 16 символов!');
 
     // 1. Проверяем, не занят ли этот никнейм (без учёта регистра)
     const { data: existingUser } = await db
@@ -253,18 +253,28 @@
   // ==========================================
   // 5. ПУБЛИКАЦИЯ ПОСТОВ, МЕДИА И ОПРОСОВ
   // ==========================================
+  let voiceTimer = null;
   async function toggleVoice() {
     const btn = document.getElementById('voiceBtn');
     if (!mediaRecorder || mediaRecorder.state === 'inactive') {
       mediaRecorder = await SocialCompressor.createVoiceRecorder(blob => {
+        clearTimeout(voiceTimer);
         recordedAudioBlob = blob;
         document.getElementById('mediaStatus').textContent = `Голосовое готово (${(blob.size/1024).toFixed(1)} КБ)`;
       });
       mediaRecorder.start();
-      btn.textContent = '⏹ Стоп';
+      btn.textContent = '⏹ Стоп (макс. 25с)';
+      document.getElementById('mediaStatus').textContent = 'Идёт запись (до 25 сек)...';
+      voiceTimer = setTimeout(() => {
+        if (mediaRecorder && mediaRecorder.state === 'recording') {
+          mediaRecorder.stop();
+          btn.textContent = '🎙 Голос (до 25с)';
+        }
+      }, 25000);
     } else {
+      clearTimeout(voiceTimer);
       mediaRecorder.stop();
-      btn.textContent = '🎙 Голос';
+      btn.textContent = '🎙 Голос (до 25с)';
     }
   }
 
